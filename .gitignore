@@ -1,0 +1,55 @@
+# ============================================================
+#  WAS Monitor - .gitignore
+# ============================================================
+
+# ---- 환경 변수 / 비밀 (절대 커밋 금지) ----
+.env
+*.env
+!*.env.example
+backend/.env
+# .env.example 템플릿은 커밋 허용
+!.env.example
+!backend/.env.example
+
+# ---- 운영 데이터 / 계약서 (민감) ----
+backend/contracts_data/
+contracts_data/
+
+# ---- Oracle Instant Client (대용량 바이너리 / 라이선스) ----
+instantclient_23_7/
+backend/instantclient*/
+backend/instantclient-basiclite-*.zip
+*.zip
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+*.log
+
+# ---- Node / Vite (프론트엔드) ----
+frontend/node_modules/
+frontend/dist/
+node_modules/
+dist/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.vite/
+
+# ---- Docker (로컬 실행 전환으로 비활성화) ----
+# docker-compose.yml.disabled 는 참고용으로 커밋 유지
+
+# ---- Claude Code (로컬 전용 설정) ----
+.claude/settings.local.json
+
+# ---- IDE / OS ----
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini

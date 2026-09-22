@@ -1,0 +1,19 @@
+# Git
+.git
+.gitignore
+
+# 원본 단일파일 앱 (리팩토링 전)
+app.py
+bak_app.py
+requirements.txt
+readMe.md
+instantclient_23_7/
+
+# 기타
+*.md
+.env
+__pycache__/
+*.pyc
+node_modules/
+frontend/node_modules/
+frontend/dist/
