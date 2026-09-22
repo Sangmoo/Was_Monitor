@@ -26,10 +26,10 @@ React + Vite 프론트엔드 / Flask 백엔드 구성이며, **로컬 PC에서 �
 
 ```bat
 run-local-backend.bat     REM 백엔드  → http://localhost:8088
-run-local-frontend.bat    REM 프론트  → http://localhost:5173
+run-local-frontend.bat    REM 프론트  → http://localhost
 ```
 
-브라우저에서 **http://localhost:5173** 접속 → 대시보드가 열립니다.
+브라우저에서 **http://localhost** 접속 → 대시보드가 열립니다.
 (`/api/*` 요청은 `frontend/vite.config.js` 프록시가 백엔드 8088 로 자동 전달)
 
 ### 수동 실행 (직접 명령)
@@ -49,7 +49,7 @@ python app.py
 cd frontend
 npm install          # 최초 1회
 npm run dev
-# → http://localhost:5173 에서 대시보드 오픈
+# → http://localhost 에서 대시보드 오픈
 ```
 
 ### 로컬 실행 시 환경 변수 (`backend/.env`)
@@ -261,7 +261,7 @@ npm install
 
 # 개발 서버 실행
 npm run dev
-# -> http://localhost:5173 에서 실행
+# -> http://localhost 에서 실행
 ```
 
 `vite.config.js` 에 `/api` -> `http://localhost:8088` 프록시가 설정되어 있어

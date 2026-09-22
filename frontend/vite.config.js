@@ -4,7 +4,8 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   plugins: [react()],
   server: {
-    port: 5173,
+    port: 80,
+    strictPort: true,   // 80 포트가 사용 중이면 다른 포트로 넘어가지 않고 오류
     proxy: {
       // 개발 시 백엔드 API 프록시 (REST + SSE + WebSocket)
       '/api': {

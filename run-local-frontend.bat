@@ -1,7 +1,7 @@
 @echo off
 REM ============================================================
 REM  WAS Monitor - Local Frontend (React + Vite)
-REM  Opens the dashboard on http://localhost:5173
+REM  Opens the dashboard on http://localhost
 REM  ( /api requests are proxied to backend 8088 by vite.config.js )
 REM
 REM  Requires Node.js LTS  (https://nodejs.org)
@@ -22,7 +22,7 @@ if not exist node_modules (
 )
 
 echo.
-echo [WAS Monitor] Starting Vite dev server on http://localhost:5173
+echo [WAS Monitor] Starting Vite dev server on http://localhost
 echo Press Ctrl+C in this window to stop.
 echo.
 call npm run dev
