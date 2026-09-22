@@ -6,10 +6,12 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      // 개발 시 백엔드 API 프록시
+      // 개발 시 백엔드 API 프록시 (REST + SSE + WebSocket)
       '/api': {
-        target: 'http://localhost:8088',
+        // 127.0.0.1 고정: localhost 가 IPv6(::1)로 해석되어 WS 업그레이드가 거부되는 문제 방지
+        target: 'http://127.0.0.1:8088',
         changeOrigin: true,
+        ws: true,   // WAS 터미널 WebSocket(/api/was-term/*) 프록시
       },
     },
   },

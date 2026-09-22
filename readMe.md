@@ -326,6 +326,7 @@ npm run preview    # 빌드 결과물 로컬 미리보기
 | GET | `/api/ssh/logstream?was=<name>&lines=<n>` | SSE: WAS 로그 tail -F 스트림 |
 | GET | `/api/ssh/logview?was=<name>&lines=<n>` | WAS 로그 스냅샷 조회 |
 | GET | `/api/log-analysis?was=<name>&lines=<n>` | 로그 오류 카테고리별 건수 분석 |
+| WS  | `/api/was-term/<was>` | **WebSocket: WAS 대화형 SSH 터미널** (`was1`/`was2`) |
 
 ### 이력 / 통계
 
@@ -393,6 +394,12 @@ npm run preview    # 빌드 결과물 로컬 미리보기
 - START / STOP / KILL 명령을 SSH로 실행하고 결과를 SSE 스트림으로 실시간 수신
 - LOG 스트림: `tail -F` 방식으로 WAS 로그 실시간 추적
 - 터미널 스타일 UI (표준 출력 / 오류 색상 구분)
+
+### WAS 터미널 탭
+
+- **좌우 분할 대화형 SSH 터미널**: 화면 좌측 WAS1, 우측 WAS2 에 각각 SSH 셸을 열어 한 화면에 나란히 표시
+- xterm.js ↔ WebSocket(`/api/was-term/<was>`) ↔ paramiko `invoke_shell` 로 **실시간 양방향** 통신 (키 입력 즉시 전송, 색상/커서/화면 크기 반영)
+- 각 창 상단에 연결 상태 표시등과 **재연결** 버튼 제공, 창 크기에 맞춰 PTY 자동 리사이즈
 
 ### SQL 상세 모달
 

@@ -8,6 +8,7 @@ import SessionPanel from './components/SessionPanel.jsx'
 import ActionHistoryPanel from './components/ActionHistoryPanel.jsx'
 import DataLineagePanel from './components/DataLineagePanel.jsx'
 import ContractPanel from './components/ContractPanel.jsx'
+import WasTerminalPanel from './components/WasTerminalPanel.jsx'
 
 function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', theme)
@@ -69,6 +70,7 @@ export default function App() {
     { id: 'logs',      icon: '📋', label: '로그 뷰어' },
     { id: 'lineage',   icon: '🗺️', label: '인터페이스 맵' },
     { id: 'contracts', icon: '📑', label: '계약업체 관리' },
+    { id: 'wasterm',   icon: '🖥️', label: 'WAS 터미널' },
   ]
 
   return (
@@ -129,6 +131,7 @@ export default function App() {
         {activeTab === 'logs'      && <LogViewer />}
         {activeTab === 'lineage'   && <DataLineagePanel />}
         {activeTab === 'contracts' && <ContractPanel />}
+        {activeTab === 'wasterm'   && <WasTerminalPanel />}
       </main>
 
       {sqlModalId && (

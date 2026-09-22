@@ -15,11 +15,16 @@ from typing import Any, Dict, List, Optional, Tuple
 import sqlite3
 import csv
 import io
+import threading
 import concurrent.futures
 
 import requests
 from flask import Flask, Response, request, abort, send_file
 from flask_cors import CORS
+try:
+    from flask_sock import Sock  # type: ignore
+except Exception:
+    Sock = None  # type: ignore
 
 # ===== .env 로드 =====
 try:
@@ -780,6 +785,89 @@ def ssh_tail_once(host: str, username: str, password: str, log_path: str, lines:
 # ===== Flask 앱 =====
 app = Flask(__name__)
 CORS(app)  # 모든 origin 허용 (프로덕션에선 origins= 제한 권장)
+sock = Sock(app) if Sock is not None else None  # WebSocket (WAS 인터랙티브 터미널)
+
+
+# ===== WAS 인터랙티브 터미널 (WebSocket) =====
+# 프론트엔드 xterm.js 와 양방향 연결하여 WAS 서버에 SSH 대화형 셸을 제공합니다.
+#   서버 → 클라이언트 : 터미널 출력(바이너리 프레임)
+#   클라이언트 → 서버 : {"type":"data","data":"..."} 입력 / {"type":"resize","cols":C,"rows":R} 크기변경
+if sock is not None:
+    @sock.route('/api/was-term/<was>')
+    def api_was_terminal(ws, was):  # type: ignore
+        was = (was or '').strip().lower()
+        if was not in ('was1', 'was2'):
+            try: ws.send(b'\x1b[31m[error] unknown WAS name\x1b[0m\r\n')
+            except Exception: pass
+            return
+        if paramiko is None:
+            try: ws.send(b'\x1b[31m[error] paramiko not installed\x1b[0m\r\n')
+            except Exception: pass
+            return
+
+        host = host_for_was(was)
+        client = None
+        chan = None
+        stop = threading.Event()
+        try:
+            try: ws.send(f'\x1b[36m[연결 중] {SSH_USER}@{host} ...\x1b[0m\r\n'.encode('utf-8'))
+            except Exception: pass
+
+            client = _connect_ssh_with_retry(host, SSH_USER, password_for_was(was))
+            chan = client.invoke_shell(term='xterm-256color', width=120, height=32)
+
+            def pump_out():
+                try:
+                    while not stop.is_set():
+                        if chan.recv_ready():
+                            data = chan.recv(8192)
+                            if not data:
+                                break
+                            ws.send(data)  # 바이너리 프레임으로 전송
+                        elif chan.closed or chan.exit_status_ready():
+                            break
+                        else:
+                            time.sleep(0.02)
+                except Exception:
+                    pass
+                finally:
+                    stop.set()
+                    try: ws.close()   # 셸 종료 시 클라이언트 수신 블록 해제
+                    except Exception: pass
+
+            reader = threading.Thread(target=pump_out, daemon=True)
+            reader.start()
+
+            while not stop.is_set():
+                msg = ws.receive()      # 클라이언트 종료 시 None
+                if msg is None:
+                    break
+                obj = None
+                if isinstance(msg, str) and msg[:1] == '{':
+                    try: obj = json.loads(msg)
+                    except Exception: obj = None
+                if obj is not None:
+                    if obj.get('type') == 'resize':
+                        try:
+                            chan.resize_pty(width=int(obj.get('cols', 120)),
+                                            height=int(obj.get('rows', 32)))
+                        except Exception:
+                            pass
+                    elif obj.get('type') == 'data':
+                        chan.send(obj.get('data', ''))
+                else:
+                    chan.send(msg if isinstance(msg, str) else msg.decode('utf-8', 'ignore'))
+        except Exception as e:
+            try: ws.send(f'\r\n\x1b[31m[연결 오류] {e}\x1b[0m\r\n'.encode('utf-8'))
+            except Exception: pass
+        finally:
+            stop.set()
+            try:
+                if chan: chan.close()
+            except Exception: pass
+            try:
+                if client: client.close()
+            except Exception: pass
 
 # WAS 액션 맵
 WAS_ACTIONS: Dict[str, Dict[str, str]] = {
@@ -2668,4 +2756,5 @@ def api_contracts_image(cid: int) -> Response:
 
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=APP_PORT, debug=False)
+    # threaded=True: 다중 SSE/WebSocket(WAS 터미널) 동시 처리에 필요
+    app.run(host='0.0.0.0', port=APP_PORT, debug=False, threaded=True)
