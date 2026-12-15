@@ -18,6 +18,116 @@ import io
 import threading
 import concurrent.futures
 
+import sys
+import logging
+import logging.handlers
+
+# ===== 로그 설정 =====
+# 콘솔(cmd 창)에 로그를 계속 출력하면
+#  1) 창에서 마우스로 클릭/드래그(빠른 편집 모드) 시 출력이 막혀 서버 전체가 멈추고
+#  2) 요청 로그가 계속 밀려 화면이 의미 없어지므로
+# 모든 로그(print, 예외, 요청 로그)는 LOG_DIR(기본 E:\was_log)\backend.log 로 보내고
+# 매일 자정에 backend.log.YYYY-MM-DD 로 넘기며, LOG_RETENTION_DAYS(기본 7일)가 지난 파일은 삭제한다.
+# LOG_TO_CONSOLE=1 로 실행하면 기존처럼 콘솔에도 출력한다.
+LOG_RETENTION_DAYS = int(os.getenv('LOG_RETENTION_DAYS', '7'))
+_LOG_TO_CONSOLE = os.getenv('LOG_TO_CONSOLE', '0') == '1'
+
+def _resolve_log_dir() -> str:
+    candidates = [os.getenv('LOG_DIR') or r'E:\was_log',
+                  os.path.join(os.path.dirname(os.path.abspath(__file__)), 'logs')]
+    for d in candidates:
+        try:
+            os.makedirs(d, exist_ok=True)
+            return d
+        except Exception:
+            continue
+    return os.path.dirname(os.path.abspath(__file__))
+
+_LOG_DIR = _resolve_log_dir()   # E: 드라이브가 없으면 backend\logs 로 대체
+LOG_FILE = os.path.join(_LOG_DIR, 'backend.log')
+
+def _purge_old_logs() -> None:
+    """LOG_DIR 안에서 보관 기간이 지난 backend.log* 파일 삭제."""
+    cutoff = time.time() - LOG_RETENTION_DAYS * 86400
+    try:
+        for fn in os.listdir(_LOG_DIR):
+            fp = os.path.join(_LOG_DIR, fn)
+            if fn.startswith('backend.log') and fp != LOG_FILE and os.path.isfile(fp) \
+                    and os.path.getmtime(fp) < cutoff:
+                try:
+                    os.remove(fp)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+def _log_purge_loop() -> None:
+    while True:
+        _purge_old_logs()
+        time.sleep(3600)
+
+def _disable_console_quick_edit() -> None:
+    """Windows 콘솔의 '빠른 편집 모드'를 꺼서 창 클릭 시 프로세스가 멈추지 않게 한다."""
+    if os.name != 'nt':
+        return
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        h = k32.GetStdHandle(-10)  # STD_INPUT_HANDLE
+        mode = ctypes.c_uint32()
+        if k32.GetConsoleMode(h, ctypes.byref(mode)):
+            ENABLE_QUICK_EDIT_MODE = 0x0040
+            ENABLE_EXTENDED_FLAGS  = 0x0080
+            k32.SetConsoleMode(h, (mode.value & ~ENABLE_QUICK_EDIT_MODE) | ENABLE_EXTENDED_FLAGS)
+    except Exception:
+        pass
+
+class _LoggerStream:
+    """print()/traceback 출력을 로거로 넘기는 stdout/stderr 대체 스트림."""
+    def __init__(self, logger: logging.Logger, level: int) -> None:
+        self._logger = logger
+        self._level = level
+        self._buf = ''
+        self._lock = threading.Lock()
+    def write(self, s: str) -> int:
+        with self._lock:
+            self._buf += s
+            while '\n' in self._buf:
+                line, self._buf = self._buf.split('\n', 1)
+                if line.strip():
+                    self._logger.log(self._level, line.rstrip())
+        return len(s)
+    def flush(self) -> None:
+        pass
+    def isatty(self) -> bool:
+        return False
+
+def _setup_logging() -> None:
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    # 매일 자정 교체, 최대 LOG_RETENTION_DAYS 개 보관 (초과분은 핸들러가 삭제)
+    fh = logging.handlers.TimedRotatingFileHandler(LOG_FILE, when='midnight', interval=1,
+                                                   backupCount=LOG_RETENTION_DAYS, encoding='utf-8')
+    fh.setFormatter(logging.Formatter('%(asctime)s [%(levelname)s] %(message)s'))
+    root.addHandler(fh)
+    if _LOG_TO_CONSOLE:
+        sh = logging.StreamHandler(sys.__stdout__)
+        sh.setFormatter(logging.Formatter('%(asctime)s [%(levelname)s] %(message)s'))
+        root.addHandler(sh)
+    # 매 요청마다 찍히는 werkzeug 접근 로그는 경고 이상만 기록
+    logging.getLogger('werkzeug').setLevel(logging.WARNING)
+    # SSH 접속마다 찍히는 paramiko INFO 로그('Authentication successful' 등) 억제
+    logging.getLogger('paramiko').setLevel(logging.WARNING)
+    # print() 와 처리되지 않은 예외 traceback 도 로그 파일로
+    sys.stdout = _LoggerStream(logging.getLogger('stdout'), logging.INFO)    # type: ignore[assignment]
+    sys.stderr = _LoggerStream(logging.getLogger('stderr'), logging.ERROR)   # type: ignore[assignment]
+    # 보관 기간(7일) 지난 로그는 시작 시 + 1시간마다 정리 (backupCount 외 잔여 파일까지)
+    threading.Thread(target=_log_purge_loop, name='log-purge', daemon=True).start()
+
+if __name__ == '__main__':
+    _disable_console_quick_edit()
+    _setup_logging()
+
 import requests
 from flask import Flask, Response, request, abort, send_file
 from flask_cors import CORS
@@ -2865,4 +2975,12 @@ def api_contracts_image(cid: int) -> Response:
 
 if __name__ == '__main__':
     # threaded=True: 다중 SSE/WebSocket(WAS 터미널) 동시 처리에 필요
+    banner = (f'[WAS Monitor] backend 실행 중: http://0.0.0.0:{APP_PORT}\n'
+              f'[WAS Monitor] 로그 파일: {LOG_FILE}\n'
+              f'[WAS Monitor] (이 창은 닫지 마세요. 창을 클릭해도 서버는 멈추지 않습니다)')
+    try:
+        print(banner, file=sys.__stdout__, flush=True)
+    except Exception:
+        pass
+    logging.getLogger('startup').info('backend 시작 (port=%s, pid=%s)', APP_PORT, os.getpid())
     app.run(host='0.0.0.0', port=APP_PORT, debug=False, threaded=True)
