@@ -24,7 +24,7 @@ if not exist node_modules (
 
 REM Disable console QuickEdit mode: clicking in this window would otherwise
 REM pause console output and freeze the dev server.
-powershell -NoProfile -NonInteractive -Command "$s='[DllImport(\"kernel32.dll\")]public static extern IntPtr GetStdHandle(int h);[DllImport(\"kernel32.dll\")]public static extern bool GetConsoleMode(IntPtr h,out uint m);[DllImport(\"kernel32.dll\")]public static extern bool SetConsoleMode(IntPtr h,uint m);';$k=Add-Type -MemberDefinition $s -Name K -Namespace W -PassThru;$h=$k::GetStdHandle(-10);$m=0;if($k::GetConsoleMode($h,[ref]$m)){[void]$k::SetConsoleMode($h,(($m -band (-bnot 0x40)) -bor 0x80))}" >nul 2>nul
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$s='[DllImport(\"kernel32.dll\")]public static extern IntPtr GetStdHandle(int h);[DllImport(\"kernel32.dll\")]public static extern bool GetConsoleMode(IntPtr h,out uint m);[DllImport(\"kernel32.dll\")]public static extern bool SetConsoleMode(IntPtr h,uint m);';$k=Add-Type -MemberDefinition $s -Name K -Namespace W -PassThru;$h=$k::GetStdHandle(-10);$m=0;if($k::GetConsoleMode($h,[ref]$m)){[void]$k::SetConsoleMode($h,(($m -band (-bnot 0x40)) -bor 0x80))}" >nul 2>nul
 
 :loop
 echo.
