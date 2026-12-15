@@ -4,6 +4,7 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   plugins: [react()],
   server: {
+    host: true,         // 0.0.0.0 바인딩: localhost 뿐 아니라 LAN IP(192.168.x.x)로도 접속 허용
     port: 80,
     strictPort: true,   // 80 포트가 사용 중이면 다른 포트로 넘어가지 않고 오류
     proxy: {
