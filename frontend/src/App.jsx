@@ -82,7 +82,7 @@ export default function App() {
           <div className="brand-icon">⬡</div>
           <div>
             <div className="brand-name">운영 모니터링</div>
-            <div className="brand-sub">WAS · DB · OOM</div>
+            <div className="brand-sub">WAS · DB · Apache</div>
           </div>
         </div>
 

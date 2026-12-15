@@ -57,6 +57,29 @@ WAS_HEALTH_URLS = [
     { 'name': 'was2-2', 'url': os.getenv('WAS2_2_URL', 'http://121.166.162.32:8002/index_innos_new_test.jsp') },
 ]
 
+# Apache 헬스체크 대상 (서버별 80/443 포트)
+#   APACHE_SERVERS="이름=호스트,이름=호스트"  (기본: WAS1/WAS2 서버)
+def _parse_apache_servers() -> List[Dict[str, str]]:
+    raw = os.getenv('APACHE_SERVERS', '').strip()
+    if raw:
+        out = []
+        for tok in raw.split(','):
+            tok = tok.strip()
+            if not tok:
+                continue
+            name, _, host = tok.partition('=')
+            if not host:
+                host = name
+            out.append({'name': name.strip(), 'host': host.strip()})
+        return out
+    return [
+        {'name': 'WAS1', 'host': os.getenv('SSH_HOST_WAS1', '121.166.162.31')},
+        {'name': 'WAS2', 'host': os.getenv('SSH_HOST_WAS2', '121.166.162.32')},
+    ]
+
+APACHE_SERVERS = _parse_apache_servers()
+APACHE_PATH    = os.getenv('APACHE_HEALTH_PATH', '/')
+
 # 로그 경로 (뷰어/팝업 LOG 공용)
 OOM_LOGS = [
     { 'name': 'was1-1', 'path': os.getenv('WAS1_1_LOG', '/sw/weblogic/domains/InnosDomain/logs/InnosMS1/InnosMS1.out') },
@@ -125,12 +148,15 @@ SSH_RETRY            = int(os.getenv('SSH_RETRY', '2'))
 HEALTH_INTERVAL = int(os.getenv('HEALTH_INTERVAL_SEC', '30'))
 OOM_INTERVAL    = int(os.getenv('OOM_INTERVAL_SEC', '30'))
 TOP_INTERVAL    = int(os.getenv('TOPSQL_INTERVAL_SEC', str(5 * 60)))
+APACHE_INTERVAL = int(os.getenv('APACHE_INTERVAL_SEC', '5'))
+APACHE_TIMEOUT  = float(os.getenv('APACHE_TIMEOUT_SEC', '3'))
 
 # ===== 캐시 =====
 cache: Dict[str, Any] = {
     'was': {'ts': 0, 'data': None},
     'oom': {'ts': 0, 'data': None},
     'top': {'ts': 0, 'data': None},
+    'apache': {'ts': 0, 'data': None},
 }
 
 # ===== SQLite 이력 DB =====
@@ -460,6 +486,82 @@ def get_oom_status(force: bool = False) -> Dict[str, Any]:
             _save_oom_event(item['name'], item.get('lastOomLine') or '')
         _prev_oom[item['name']] = cur_has
     return data
+
+# ===== Apache 헬스체크 (80 / 443) =====
+try:
+    import urllib3  # type: ignore
+    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+except Exception:
+    pass
+
+_apache_lock = threading.Lock()
+
+def _check_apache_port(host: str, port: int) -> Dict[str, Any]:
+    scheme = 'https' if port == 443 else 'http'
+    url = f'{scheme}://{host}{"" if port in (80, 443) else ":" + str(port)}{APACHE_PATH}'
+    up = False; code = -1; err = None; server = None
+    t0 = time.time()
+    try:
+        # 사설/IP 인증서 대비 verify=False, 리다이렉트는 따라가지 않음(80→443 리다이렉트도 정상 응답으로 간주)
+        r = requests.get(url, timeout=APACHE_TIMEOUT, verify=False, allow_redirects=False)
+        code = r.status_code
+        server = r.headers.get('Server')
+        up = code < 500   # 응답이 오면 Apache 프로세스는 살아있음 (5xx 는 이상으로 판단)
+        if not up:
+            err = f'HTTP {code}'
+    except requests.exceptions.SSLError as e:
+        err = 'SSL 오류: ' + str(e)[:200]
+    except requests.exceptions.ConnectTimeout:
+        err = '연결 시간 초과'
+    except requests.exceptions.ReadTimeout:
+        err = '응답 시간 초과'
+    except requests.exceptions.ConnectionError as e:
+        err = '연결 실패: ' + str(e)[:200]
+    except Exception as e:
+        err = str(e)[:200]
+    return {
+        'port': port,
+        'url': url,
+        'up': up,
+        'httpCode': code,
+        'responseMs': int((time.time() - t0) * 1000),
+        'server': server,
+        'error': err,
+    }
+
+def get_apache_status(force: bool = False) -> Dict[str, Any]:
+    with _apache_lock:
+        if (not force) and time.time() - cache['apache']['ts'] < APACHE_INTERVAL and cache['apache']['data']:
+            return cache['apache']['data']
+
+        jobs = [(srv, port) for srv in APACHE_SERVERS for port in (80, 443)]
+        results: Dict[Tuple[str, int], Dict[str, Any]] = {}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(jobs))) as ex:
+            futs = {ex.submit(_check_apache_port, srv['host'], port): (srv['name'], port) for srv, port in jobs}
+            for f in concurrent.futures.as_completed(futs):
+                results[futs[f]] = f.result()
+
+        checked = now_iso()
+        lst = []
+        for srv in APACHE_SERVERS:
+            ports = [results[(srv['name'], p)] for p in (80, 443)]
+            lst.append({
+                'name': srv['name'],
+                'host': srv['host'],
+                'ports': ports,
+                'allUp': all(p['up'] for p in ports),
+                'checked': checked,
+            })
+
+        data = {
+            'list': lst,
+            'upCount': sum(1 for x in lst for p in x['ports'] if p['up']),
+            'total': sum(len(x['ports']) for x in lst),
+            'interval': APACHE_INTERVAL,
+            'checked': checked,
+        }
+        cache['apache'] = {'ts': time.time(), 'data': data}
+        return data
 
 # ===== Top SQL =====
 TOP_SQL = (
@@ -914,6 +1016,12 @@ def api_top_sql() -> Response:
 def api_oom() -> Response:
     force = request.args.get('force') == '1'
     data = get_oom_status(force=force)
+    return Response(json.dumps(data, ensure_ascii=False), mimetype='application/json; charset=utf-8')
+
+@app.get('/api/apache-health')
+def api_apache_health() -> Response:
+    force = request.args.get('force') == '1'
+    data = get_apache_status(force=force)
     return Response(json.dumps(data, ensure_ascii=False), mimetype='application/json; charset=utf-8')
 
 @app.get('/api/sql-detail')

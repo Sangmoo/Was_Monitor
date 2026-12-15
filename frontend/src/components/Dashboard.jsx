@@ -17,7 +17,7 @@ async function jget(url) {
 // ─── 패널 설정 ─────────────────────────────────────────────────────────────
 const DEFAULT_PANELS = [
   { id: 'was',          label: 'WAS 상태',         visible: true },
-  { id: 'oom',          label: 'OOM 감지',          visible: true },
+  { id: 'apache',       label: 'Apache 헬스체크',   visible: true },
   { id: 'topsql',       label: 'Top SQL',           visible: true },
   { id: 'resource',     label: '시스템 리소스',      visible: true },
   { id: 'process',      label: '프로세스 모니터링',  visible: true },
@@ -33,7 +33,9 @@ function loadPanels() {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null')
     if (!Array.isArray(saved)) return DEFAULT_PANELS
     // Keep saved order/visibility; append any new default panels
-    const merged = saved.filter(s => DEFAULT_PANELS.find(d => d.id === s.id))
+    // 구버전 'oom' 패널 자리는 'apache' 패널로 대체 (위치/표시 여부 유지)
+    const migrated = saved.map(s => s.id === 'oom' ? { ...s, id: 'apache', label: 'Apache 헬스체크' } : s)
+    const merged = migrated.filter(s => DEFAULT_PANELS.find(d => d.id === s.id))
     DEFAULT_PANELS.forEach(d => {
       if (!merged.find(m => m.id === d.id)) merged.push({ ...d })
     })
@@ -133,11 +135,13 @@ function Sparkline({ points }) {
   )
 }
 
-function SummaryStats({ wasList, oomList }) {
+function SummaryStats({ wasList, apache }) {
   const up   = (wasList || []).filter(x => x.wasUp).length
   const down = (wasList || []).filter(x => !x.wasUp).length
-  const warn = (oomList || []).filter(x => !!x.lastOomAt).length
   const total = (wasList || []).length
+  const apUp    = apache?.upCount ?? 0
+  const apTotal = apache?.total ?? 0
+  const apOk    = apTotal > 0 && apUp === apTotal
   return (
     <div className="stats-row">
       <div className="stat-card">
@@ -156,11 +160,11 @@ function SummaryStats({ wasList, oomList }) {
         </div>
       </div>
       <div className="stat-card">
-        <div className="stat-icon-wrap warn">⚠️</div>
+        <div className={`stat-icon-wrap ${apOk ? 'up' : 'down'}`}>🌐</div>
         <div>
-          <div className="stat-value warn">{warn}</div>
-          <div className="stat-label">OOM 감지</div>
-          <div className="stat-interval">30초마다 수집</div>
+          <div className={`stat-value ${apOk ? 'up' : 'down'}`}>{apUp}<span style={{fontSize:14,fontWeight:500,color:'var(--fg-subtle)'}}> / {apTotal}</span></div>
+          <div className="stat-label">Apache 80/443</div>
+          <div className="stat-interval">{apache?.interval || 5}초마다 수집</div>
         </div>
       </div>
       <div className="stat-card">
@@ -229,21 +233,39 @@ function WasItem({ x, trend, onOpenWas }) {
   )
 }
 
-function OomItem({ x }) {
+function ApachePort({ p }) {
+  return (
+    <div className={`apache-port ${p.up ? 'up' : 'down'}`} title={p.error || p.url}>
+      <span className={`status-dot ${p.up ? 'dot-up' : 'dot-down'}`} />
+      <span className="apache-port-no">:{p.port}</span>
+      <span className={`status-badge ${p.up ? 'up' : 'down'}`}>{p.up ? '정상' : '장애'}</span>
+      <span className="apache-port-meta">
+        {p.httpCode > 0 ? p.httpCode : '—'} · {p.responseMs >= 0 ? `${p.responseMs}ms` : '—'}
+      </span>
+    </div>
+  )
+}
+
+function ApacheItem({ x }) {
   const timeStr = x.checked ? x.checked.split('T')[1]?.slice(0, 8) : ''
+  const errors = x.ports.filter(p => p.error)
   return (
     <div className="oom-item">
-      <span className={`status-dot ${x.lastOomAt ? 'dot-warn' : 'dot-up'}`} style={{marginTop:3}} />
+      <span className={`status-dot ${x.allUp ? 'dot-up' : 'dot-down'}`} style={{marginTop:3}} />
       <div className="oom-item-info">
         <div className="oom-item-name">{x.name}</div>
-        <div className="oom-item-path">{x.path}</div>
-        {x.lastOomLine && <div className="oom-snippet">{x.lastOomLine}</div>}
-        {x.error && <div style={{fontSize:11,color:'var(--danger)',marginTop:3}}>오류: {x.error}</div>}
+        <div className="oom-item-path">{x.host}</div>
+        <div className="apache-ports">
+          {x.ports.map(p => <ApachePort key={p.port} p={p} />)}
+        </div>
+        {errors.map(p => (
+          <div key={p.port} style={{fontSize:11,color:'var(--danger)',marginTop:3}}>:{p.port} {p.error}</div>
+        ))}
       </div>
       <div className="oom-item-right">
-        {x.lastOomAt
-          ? <span className="status-badge warn">⚠ 발견</span>
-          : <span className="status-badge up">정상</span>
+        {x.allUp
+          ? <span className="status-badge up">정상</span>
+          : <span className="status-badge down">⚠ 장애</span>
         }
         <div className="oom-time">{timeStr}</div>
       </div>
@@ -319,11 +341,11 @@ function TopSqlTable({ rows, updated, mode, error, onOpenSql }) {
 // ─── 메인 대시보드 ──────────────────────────────────────────────────────────
 export default function Dashboard({ onOpenSql, onOpenWas, onNotify }) {
   const [wasData, setWasData]   = useState({ list: [] })
-  const [oomData, setOomData]   = useState({ list: [] })
+  const [apacheData, setApacheData] = useState({ list: [] })
   const [topData, setTopData]   = useState({ rows: [], updated: null, mode: null, error: null })
   const [trendMap, setTrendMap] = useState({})
   const prevWasRef = useRef({})
-  const prevOomRef = useRef({})
+  const prevApacheRef = useRef({})
 
   const [panels, setPanels]             = useState(loadPanels)
   const [showCustomize, setShowCustomize] = useState(false)
@@ -344,16 +366,19 @@ export default function Dashboard({ onOpenSql, onOpenWas, onNotify }) {
     } catch(e) { console.error(e) }
   }, [onNotify])
 
-  const loadOom = useCallback(async (force=false) => {
+  const loadApache = useCallback(async (force=false) => {
     try {
-      const d = await jget('/api/oom'+(force?'?force=1':''))
-      setOomData(d)
+      const d = await jget('/api/apache-health'+(force?'?force=1':''))
+      setApacheData(d)
       if (onNotify) {
-        (d.list || []).forEach(item => {
-          const prev = prevOomRef.current[item.name]
-          if (!prev && item.lastOomAt)
-            onNotify('🔴 OOM 감지', `${item.name} 에서 OutOfMemoryError가 감지되었습니다.`)
-          prevOomRef.current[item.name] = !!item.lastOomAt
+        (d.list || []).forEach(srv => {
+          (srv.ports || []).forEach(p => {
+            const key = `${srv.name}:${p.port}`
+            const prev = prevApacheRef.current[key]
+            if (prev === true && p.up === false)
+              onNotify('🔴 Apache 장애 감지', `${srv.name} (${srv.host}) ${p.port} 포트 응답 없음`)
+            prevApacheRef.current[key] = p.up
+          })
         })
       }
     } catch(e) { console.error(e) }
@@ -377,13 +402,13 @@ export default function Dashboard({ onOpenSql, onOpenWas, onNotify }) {
   }, [])
 
   useEffect(() => {
-    loadStatus(); loadOom(); loadTop(); loadTrends()
+    loadStatus(); loadApache(); loadTop(); loadTrends()
     const t1 = setInterval(() => loadStatus(false), 30000)
-    const t2 = setInterval(() => loadOom(false),    30000)
+    const t2 = setInterval(() => loadApache(false),  5000)
     const t3 = setInterval(() => loadTop(false),    60000)
     const t4 = setInterval(() => loadTrends(),      60000)
     return () => { clearInterval(t1); clearInterval(t2); clearInterval(t3); clearInterval(t4) }
-  }, [loadStatus, loadOom, loadTop, loadTrends])
+  }, [loadStatus, loadApache, loadTop, loadTrends])
 
   function handlePanelChange(newPanels) {
     setPanels(newPanels)
@@ -410,16 +435,19 @@ export default function Dashboard({ onOpenSql, onOpenWas, onNotify }) {
             </div>
           </div>
         )
-      case 'oom':
+      case 'apache':
         return (
-          <div className="card" key="oom">
+          <div className="card" key="apache">
             <div className="card-header">
-              <div className="card-title"><div className="card-icon">⚠️</div> Out of Memory 감지</div>
-              <button className="btn btn-ghost btn-sm" onClick={() => loadOom(true)}>↻ 즉시수집</button>
+              <div className="card-title"><div className="card-icon">🌐</div> Apache 헬스체크 (80 / 443)</div>
+              <div className="card-header-actions">
+                <span style={{fontSize:11,color:'var(--fg-subtle)'}}>{apacheData.interval || 5}초 주기</span>
+                <button className="btn btn-ghost btn-sm" onClick={() => loadApache(true)}>↻ 즉시수집</button>
+              </div>
             </div>
             <div className="oom-list">
-              {oomData.list.map(x => <OomItem key={x.name} x={x} />)}
-              {oomData.list.length === 0 && <div className="empty-state">수집 중…</div>}
+              {apacheData.list.map(x => <ApacheItem key={x.name} x={x} />)}
+              {apacheData.list.length === 0 && <div className="empty-state">수집 중…</div>}
             </div>
           </div>
         )
@@ -446,7 +474,7 @@ export default function Dashboard({ onOpenSql, onOpenWas, onNotify }) {
     }
   }
 
-  // Render visible panels; if was+oom are adjacent, group them in cards-grid
+  // Render visible panels; if was+apache are adjacent, group them in cards-grid
   function renderPanels() {
     const visible = panels.filter(p => p.visible)
     const result = []
@@ -455,11 +483,11 @@ export default function Dashboard({ onOpenSql, onOpenWas, onNotify }) {
       const cur  = visible[i]
       const next = visible[i + 1]
       const isWas = cur.id === 'was'
-      const isOom = cur.id === 'oom'
-      const nextIsOom = next?.id === 'oom'
+      const isApache = cur.id === 'apache'
+      const nextIsApache = next?.id === 'apache'
       const nextIsWas = next?.id === 'was'
 
-      if ((isWas && nextIsOom) || (isOom && nextIsWas)) {
+      if ((isWas && nextIsApache) || (isApache && nextIsWas)) {
         // Render side-by-side
         result.push(
           <div key="wasoom-grid" className="cards-grid">
@@ -484,7 +512,7 @@ export default function Dashboard({ onOpenSql, onOpenWas, onNotify }) {
         </button>
       </div>
 
-      <SummaryStats wasList={wasData.list} oomList={oomData.list} />
+      <SummaryStats wasList={wasData.list} apache={apacheData} />
 
       {renderPanels()}
 

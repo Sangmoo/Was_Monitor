@@ -404,6 +404,16 @@ a:hover { text-decoration: underline; }
 }
 .oom-item-right { flex-shrink: 0; text-align: right; }
 .oom-time { font-size: 11px; color: var(--fg-subtle); margin-top: 4px; }
+.apache-ports { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.apache-port {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 8px; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--surface-raised);
+  font-size: 12px;
+}
+.apache-port.down { border-color: var(--danger-border); background: var(--danger-bg); }
+.apache-port-no { font-weight: 600; font-family: ui-monospace, monospace; }
+.apache-port-meta { font-size: 11px; color: var(--fg-subtle); }
 
 /* ============================================================
    Data Table (Top SQL)
